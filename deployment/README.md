@@ -2,7 +2,7 @@
 
 Preparación para **Vercel Container Runtime (beta)**. Conserva en un solo
 contenedor Fastify/Node.js 22, Python 3.12, LOLA y el análisis automático.
-Redis debe ser una instancia externa accesible por TCP/TLS.
+PostgreSQL y Redis deben ser servicios externos accesibles de forma segura.
 Esta preparación no publica cambios en tu cuenta; Preview y Production se
 validan al desplegar.
 
@@ -73,12 +73,16 @@ Configurar estas variables en Preview y Production según el entorno:
 | Variable | Valor |
 | --- | --- |
 | `REDIS_URL` | URL TCP/TLS del proveedor, por ejemplo `rediss://default:CONTRASEÑA@HOST:6379` |
+| `DATABASE_URL` | PostgreSQL de cuentas y misiones; aplicar antes la [migración SQL y permisos](DATABASE-VPS.md) |
+| `DATABASE_SSL_CA` | CA privada PEM para conexión TLS por IP; [guía](VERCEL-IP-TLS.md) |
+| `DATABASE_SSL_CERT` / `DATABASE_SSL_KEY` | Certificado y clave cliente si el servidor exige mTLS |
 | `SITE_CACHE_TTL_SECONDS` | `86400`, o el TTL acordado |
 
 No usar la URL REST de Redis ni `localhost`. Redis no se ejecuta dentro de este
 contenedor. No guardar credenciales en Git; `.env.example` solo tiene marcadores.
 Es preferible usar instancias Redis diferentes para Preview y Production para
-no compartir registros/caché accidentalmente.
+no compartir caché accidentalmente. Separar también la base PostgreSQL entre
+entornos; ver [PostgreSQL y Redis en el VPS](DATABASE-VPS.md).
 
 El Dockerfile define `HOST=0.0.0.0`, `PORT=80`, `PYTHON_BIN` y las rutas LOLA.
 No configurar las rutas locales de esta computadora en Vercel. Si se cambia
@@ -117,10 +121,14 @@ se decida publicar, es `npx vercel@latest deploy --prod`.
 
 ## 4. Comprobar el preview
 
+Registrar una cuenta e iniciar sesión según [el contrato de autenticación](DATABASE-VPS.md#4-contrato-para-el-frontend).
+Reemplazar TOKEN por el `access_token` devuelto.
+
 ```bash
 curl https://TU-PREVIEW.vercel.app/health
 curl https://TU-PREVIEW.vercel.app/sites
 curl -X POST https://TU-PREVIEW.vercel.app/sites \
+  -H 'Authorization: Bearer TOKEN' \
   -H 'Content-Type: application/json' \
   -d '{"name":"Prueba de integración","coordinates":{"latitude":-89.46,"longitude":222.45}}'
 ```
@@ -129,12 +137,13 @@ Con el ID devuelto:
 
 ```bash
 curl -X POST https://TU-PREVIEW.vercel.app/analyses \
+  -H 'Authorization: Bearer TOKEN' \
   -H 'Content-Type: application/json' \
   -d '{"site_id":"ID_DEVUELTO","start_utc":"2026-11-14T00:00:00Z","end_utc":"2026-11-14T03:00:00Z","observer_height_m":2}'
 ```
 
 Debe devolver `200` con 360 muestras de horizonte y cuatro muestras horarias.
-Consultar `heightmap_url` y repetir el análisis para verificar la caché.
+Consultar `heightmap_url` con el mismo Bearer y repetir el análisis para verificar la caché.
 El dominio puede tener Deployment Protection; en ese caso usar la autenticación
 que configure el propietario del proyecto. Las rutas mantienen sus nombres,
 sin prefijo `/api` ni reescrituras a servicios externos.
@@ -143,7 +152,7 @@ sin prefijo `/api` ni reescrituras a servicios externos.
 
 ```bash
 docker build -f Dockerfile.vercel -t light-link-backend .
-docker run --rm -p 3000:80 -e REDIS_URL=redis://TU_REDIS:6379 light-link-backend
+docker run --rm -p 3000:80 -e REDIS_URL -e DATABASE_URL light-link-backend
 ```
 
 También puede usarse Podman. La imagen final incluye solo dependencias Node de

@@ -1,29 +1,27 @@
 # Light Link Backend
 
-Backend TypeScript + Fastify para PB-05 de Aram, con preparación de datos en
-Python. Incluye soporte limitado de PB-06 y conserva el generador recibido de
-PB-03 (Adrian / Aram). La ampliación de sitios nuevos añade análisis automático
-con LOLA local y efemérides NASA/JPL Horizons; no selecciona sitios oficiales
-ni certifica su seguridad para aterrizaje.
+Light Link is a TypeScript and Fastify API for exploring when the Sun and Earth
+are visible from sites near the lunar south pole. It combines lunar terrain
+with NASA/JPL Horizons ephemerides and serves visibility timelines, windows
+when one or both bodies are visible, terrain heightmaps, and CSV and JSON
+exports. The original prototype was created for the 2026 NASA Space Apps
+Challenge during the team's November 14–15, 2026 hackathon.
 
-El prototipo inicial se desarrolló en 48 horas durante el hackathon NASA Space Apps.
+## Data sources
 
-## Fuentes de datos
+- **Lunar terrain.** Digital elevation models (DEMs) from the Lunar Orbiter
+  Laser Altimeter (LOLA) aboard Lunar Reconnaissance Orbiter provide the
+  terrain for horizon masks and heightmaps. [NASA/GSFC LOLA data products](https://pgda.gsfc.nasa.gov/products/78).
+- **Ephemerides.** NASA/JPL Horizons provides the azimuth and elevation of the
+  Sun and Earth as seen from each lunar site. The backend compares those
+  angles with the local horizon. [NASA/JPL Horizons API](https://ssd-api.jpl.nasa.gov/doc/horizons.html).
+- **Precomputed sites.** The seven bundled sites come from the team's
+  `datos/fase1` data package. The normalized data and its provenance are
+  available in [data/sites](data/sites).
 
-- **Topografía lunar.** Los modelos digitales de elevación de LOLA, el altímetro
-  de Lunar Reconnaissance Orbiter, se usan para generar las máscaras de horizonte
-  y los mapas de elevación. [Productos LOLA de NASA/GSFC](https://pgda.gsfc.nasa.gov/products/78).
-- **Efemérides.** NASA/JPL Horizons proporciona el azimut y la elevación del Sol
-  y la Tierra vistos desde cada sitio lunar. El backend usa esos ángulos y las
-  máscaras de horizonte para calcular las ventanas de co-visibilidad.
-  [API de NASA/JPL Horizons](https://ssd-api.jpl.nasa.gov/doc/horizons.html).
-- **Sitios precalculados.** Los siete sitios iniciales proceden del paquete
-  `datos/fase1` recibido por el equipo. Los productos normalizados y sus metadatos
-  de procedencia se guardan en [`data/sites`](data/sites).
+## Run locally
 
-## Ejecutar
-
-Node.js 22 o posterior. Desde la raíz del repositorio:
+Use Node.js 22 or later. Run these commands from the repository root.
 
 ```bash
 npm ci
@@ -32,306 +30,253 @@ npm test
 npm start
 ```
 
-Escucha en `127.0.0.1:3000`. Configurable con `HOST` y `PORT`.
-Los siete productos normalizados y PNG web están versionados; su consulta no
-requiere Python, red científica ni el paquete original. El análisis de sitios
-nuevos sí necesita Python, los GeoTIFF y acceso a NASA/JPL (ver más abajo).
+The API listens on `127.0.0.1:3000` by default. Set `HOST` and `PORT` to
+override those settings. The seven bundled sites and their PNG heightmaps work
+offline with Node.js alone. Custom sites also require PostgreSQL, Redis, Python,
+LOLA GeoTIFFs, and access to NASA/JPL Horizons.
 
-Para preparar de nuevo los datos recibidos (Python 3, sin dependencias externas):
+To reimport the team's original data package, run the following command with
+Python 3.
 
 ```bash
 python3 scripts/prepare_data.py --source drive-download-20261114T150317Z-1-001/datos/fase1
 ```
 
-El adaptador valida series finitas, cobertura horaria, observadores compatibles,
-marcos de azimut, máscaras regulares, y cabeceras PNG de 16 bits y hasta 1,5 MB.
-Conserva metadatos y hashes SHA-256. No recalcula la ciencia ni reutiliza los
-booleanos de disco entregados: TypeScript calcula la visibilidad estricta.
-La carpeta original permanece intacta e ignorada por Git para no incorporar
-cientos de MB de GeoTIFF y archivos históricos.
+The import script validates finite values, hourly coverage, observer
+compatibility, azimuth conventions, regularly spaced horizon masks, and 16-bit
+PNG files up to 1.5 MB. It preserves metadata and SHA-256 hashes. The API uses
+the imported angles and masks to compute visibility from the centers of the two
+bodies. The source directory stays outside version control.
 
-## Contrato REST
+## REST API
 
-| Ruta | Resultado |
+| Endpoint | Response |
 | --- | --- |
-| `GET /health` | Salud del proceso |
-| `GET /sites` | IDs, coordenadas, alturas y cobertura disponible |
-| `GET /sites/:site_id` | JSON maestro PB-05 |
-| `POST /analyses` | Análisis con parámetros en JSON; generación automática para sitios nuevos |
-| `GET /sites/:site_id/export?format=json` | JSON maestro |
-| `GET /sites/:site_id/export?format=csv` | Ventanas en CSV |
-| `GET /assets/heightmaps/:file` | PNG precalculado de 16 bits |
-| `GET /sites/:site_id/metadata` | Estado y cobertura de un sitio |
-| `GET /sites/:site_id/heightmap` | PNG generado para un sitio nuevo |
-
-Ejemplo:
+| `GET /health` | Service status |
+| `GET /sites` | Bundled site IDs, coordinates, observer heights, and time coverage |
+| `GET /sites/:site_id` | Full analysis for a site |
+| `POST /analyses` | Analysis using parameters supplied in a JSON body |
+| `GET /sites/:site_id/export?format=json` | Full analysis in JSON |
+| `GET /sites/:site_id/export?format=csv` | Visibility windows in CSV |
+| `GET /assets/heightmaps/:file` | Bundled 16-bit PNG heightmap |
+| `GET /sites/:site_id/metadata` | Site metadata and processing status |
+| `GET /sites/:site_id/heightmap` | Generated PNG heightmap for a custom site |
 
 ```bash
 curl 'http://127.0.0.1:3000/sites/Site01?observer_height_m=5&step_hours=6'
-curl -X POST http://127.0.0.1:3000/analyses -H 'Content-Type: application/json' -d '{"site_id":"Site01","start_utc":"2026-11-14T00:00:00Z","end_utc":"2026-11-16T00:00:00Z","step_hours":1}'
-```
 
-Parámetros opcionales: `observer_height_m` (2 por defecto; 2 o 5),
-`start_utc`, `end_utc` (UTC exacto `YYYY-MM-DDTHH:mm:ssZ`, alineados a muestras),
-`step_hours` (entero 1–24, por defecto 1). Inicio anterior al fin; rango máximo
-limitado a los datos disponibles. Las coordenadas nuevas se registran mediante `POST /sites` (ver sección Redis);
-el primer análisis genera sus datos automáticamente si tienen cobertura. No se aceptan
-parámetros desconocidos. No se guardan trabajos.
-Errores JSON `{ "error": "..." }`: 400 entrada inválida, 404 sitio/recurso
-inexistente, 422 sin cobertura; 500 error interno sin revelar rutas.
-
-El maestro incluye `site_id`, `coordinates`, `target`, `horizon_mask` (pares
-angulares), `ephemeris_timeline` (UTC, Sol, Tierra y `conditions` con
-`sun_visible`, `earth_visible`, `co_visibility`), `heightmap_url`, metadatos
-del terreno, altura, ventanas, métricas, resolución y procedencia. Esquema de
-salida principal en `src/schema.ts`; entradas validadas por Fastify.
-
-## Criterios y límites
-
-- PB-05 implementado: cada centro se compara mediante `elevation > H(azimuth)`;
-  igualdad es falso. Interpolación lineal circular O(1), incluido 359° → 0°.
-  Se recalculan condiciones, ventanas y métricas bajo esa regla; no se copian
-  resultados con criterios de disco de la entrega original.
-- Ventanas por muestreo: estado constante hasta la siguiente hora, intervalo
-  semiabierto, recortado al fin solicitado. Se marcan extremos truncados. No se
-  refinan cruces; pueden perderse eventos entre muestras. Métricas como fracción
-  de muestras horarias, no disponibilidad operacional ni duración exacta.
-- El paso solo reduce el timeline devuelto; las ventanas conservan paso horario.
-  El fin solicitado puede no aparecer en el timeline si no coincide con el paso.
-- Cobertura recibida: 2026-11-01T00:00:00Z a 2026-12-31T23:00:00Z (1464 muestras).
-  Los siete IDs se conservan: no se inventan nombres de misiones ni equivalencias
-  con Shackleton o De Gerlache. La elección oficial de tres corresponde a PB-01.
-- Máscaras: 3600 direcciones a 0,1°, mayor resolución que las 360 de PB-03.
-  PB-03 de los sitios originales: generador recibido conservado en `python/horizon`; revisar
-  [instrucciones](python/README.md). Regeneración completa y validación científica
-  independiente pendientes; no se afirma haber recalculado los rayos.
-- PB-06 parcial en sitios originales: selección de máscaras precalculadas a 2 y 5 m.
-  A 5 m se reutilizan ángulos Horizons del observador a 2 m: aproximación
-  declarada en `resolution.height_method`. Alturas arbitrarias, incluido 10 m,
-  requieren regenerar horizontes y validar efemérides; no se aplica una
-  corrección angular inventada.
-- Cuatro PNG cubren 16 km, tres 20 km. Escala vertical, orientación y coordenadas
-  del observador se preservan; el centro del tile no es el punto de observación.
-  La validación de insumos no certifica precisión científica ni cumplimiento
-  completo de PB-01/PB-02/PB-04.
-- Visibilidad geométrica no garantiza energía ni un enlace de comunicación.
-  Prototipo de demostración, no planificación de vuelo certificada.
-
-## Organización
-
-`src/domain.ts`: lógica pura. `src/repository.ts`: archivos precalculados.
-`src/app.ts`: HTTP y validación. `scripts/prepare_data.py`: adaptación Python.
-`data/sites`: entradas normalizadas. `public/heightmaps`: recursos web.
-`python/horizon`: código científico recibido para PB-03.
-
-Las pruebas cubren interpolación circular, igualdad, ventanas cortas y
-truncadas, oclusión, ambos perfiles de los siete sitios, rutas, errores,
-exportación y descarga PNG. No añaden frontend ni infraestructura de persistencia.
-
-## Registro de nuevos sitios y Redis
-
-Ampliación solicitada por el equipo: se pueden registrar sitios por coordenadas.
-Configura un Redis existente mediante `REDIS_URL` antes de iniciar la API:
-
-```bash
-REDIS_URL=redis://127.0.0.1:6379 SITE_CACHE_TTL_SECONDS=86400 npm start
-```
-
-Para desarrollo, si tienes Docker disponible:
-
-```bash
-docker run --rm --name light-link-redis -p 127.0.0.1:6379:6379 redis:7.4
-```
-
-`SITE_CACHE_TTL_SECONDS`: entero entre 1 y 2592000 segundos; por defecto 86400
-(24 h). Es caché: los sitios personalizados desaparecen al expirar o si Redis
-pierde sus datos. Sobreviven al reinicio de la API mientras permanezcan en Redis.
-Los archivos de los sitios precalculados siguen siendo su fuente de datos.
-No hay respaldo persistente de los registros nuevos.
-
-```bash
-curl -X POST http://127.0.0.1:3000/sites \
+curl -X POST http://127.0.0.1:3000/analyses \
   -H 'Content-Type: application/json' \
-  -d '{"name":"Punto de exploración","coordinates":{"latitude":-89.5,"longitude":-137.5}}'
+  -d '{"site_id":"Site01","start_utc":"2026-11-14T00:00:00Z","end_utc":"2026-11-16T00:00:00Z","step_hours":1}'
 ```
 
-El ejemplo es ilustrativo; no define un sitio científicamente validado.
-Respuesta `201` al crear, `200` si ya existe el mismo registro en caché:
+Optional parameters include `observer_height_m` (2 or 5, default 2),
+`start_utc` and `end_utc` (UTC in `YYYY-MM-DDTHH:mm:ssZ` format, aligned to the
+hour), and `step_hours` (an integer from 1 to 24, default 1). The start must
+precede the end. The requested range must fit within the available data or the
+limits for [custom site analysis](#custom-site-analysis). Fastify rejects unknown
+parameters. Errors use the JSON shape `{ "error": "..." }`. Common codes include
+`400` for invalid input, `404` for a missing site or resource, `422` for
+insufficient coverage, and `500` for an internal error.
 
-```json
-{
-  "site_id": "custom_<identificador derivado de coordenadas>",
-  "name": "Punto de exploración",
-  "coordinates": {"latitude": -89.5, "longitude": 222.5},
-  "status": "pending_data",
-  "created_at_utc": "...",
-  "expires_at_utc": "...",
-  "missing_data": ["horizon_mask", "ephemeris_timeline", "heightmap_and_metadata"]
-}
-```
+The analysis JSON includes `site_id`, `coordinates`, `target`, `horizon_mask`,
+and an `ephemeris_timeline` of UTC samples containing angles and
+`sun_visible`, `earth_visible`, and `co_visibility` flags. It also includes
+`heightmap_url`, terrain metadata, observer height, visibility windows,
+metrics, resolution, and provenance. See the [response schema](src/schema.ts).
 
-Latitud admitida: [-90°, 90°]; longitud de entrada: [-180°, 360°], positiva al
-este, normalizada a [0°, 360°). Nombre obligatorio de hasta 120 caracteres.
-Se asigna un ID determinista; no se sobrescriben los sitios originales ni se
-modifica el nombre o TTL del primer registro al repetir las coordenadas.
+## Visibility model and precision
 
-- `GET /sites`: agrega los registros nuevos a los sitios precalculados.
-- `GET /sites/:site_id/metadata`: devuelve estado y coordenadas. Los originales
-  tienen estado `ready`, los nuevos `pending_data`.
-- `GET /sites/:site_id`, `POST /analyses` y exportación: generan el producto
-  automáticamente si falta o no cubre rango/altura; `404` si el registro expiró.
-- Sin `REDIS_URL`, el registro devuelve `503`; los siete sitios originales
-  siguen disponibles. Con Redis configurado, la API comprueba la conexión al
-  iniciar. Si Redis cae después, las operaciones que dependen de él devuelven
-  `503`; el análisis de sitios precalculados sigue disponible.
+- A body is visible when its center has an elevation strictly greater than
+  the terrain horizon at its own azimuth. Equality counts as occluded. The API
+  uses circular linear interpolation between neighboring horizon samples,
+  including across the 360° boundary.
+- The model holds each sampled condition until the next hour. Windows are
+  half-open intervals clipped to the requested range, with flags for truncated
+  boundaries. The API reports fractions of hourly samples and can miss events
+  between samples. It leaves crossing times at hourly resolution.
+- `step_hours` downsamples the returned timeline. Windows and metrics still
+  use hourly samples. The timeline includes the requested end only when it
+  falls on the selected step.
+- The seven bundled sites have 1,464 hourly samples from
+  `2026-11-01T00:00:00Z` through `2026-12-31T23:00:00Z`. Their horizon masks
+  have 3,600 samples at 0.1° intervals. Each site has masks for 2 m and 5 m
+  observer heights. The 5 m profile uses the bundled 2 m ephemerides, an
+  approximation recorded in `resolution.height_method`.
+- Four bundled heightmaps cover 16 km per side and three cover 20 km per
+  side. Terrain metadata preserves vertical scale, orientation, and observer
+  coordinates. The observer's position can differ from the center of the tile.
+- Visibility describes geometric line of sight. Evaluating power, a
+  communications link, or landing safety requires additional analysis. The
+  bundled terrain and ephemeris products still need independent scientific
+  validation.
 
-**Implementado:** registro, consulta, deduplicación, TTL y análisis automático.
-Registrar un sitio lo deja en `pending_data`; solicitar su primer análisis
-activa el procesamiento Python y cambia a `ready` cuando se publica el producto
-completo. No se genera nada al registrar, ni se reutiliza la máscara de otro punto.
+## Accounts, missions, and caching
 
-Prueba de integración con Redis real, aislada y sin modificar una instancia existente:
+Users can register with a name, email, and password and sign in for a 24-hour
+Bearer session. Mission owners can invite registered users by email. Accepting
+an invitation grants access to that mission and its shared sites. The public
+`GET /sites` catalog lists the seven bundled sites. Users can list their own
+custom sites with `GET /me/sites`.
 
-```bash
-TEST_REDIS_SERVER_PATH=/ruta/a/redis-server npm test
-```
+PostgreSQL stores accounts, sessions, missions, membership, invitations, and
+personal sites. Redis caches generated terrain and ephemerides across accounts
+while PostgreSQL stores each account's site name. Expired Redis data can be
+regenerated on a later request.
 
-Sin esa variable, se ejecutan las pruebas normales y se omite explícitamente
-solo la integración Redis. El test inicia un proceso temporal sin persistencia,
-verifica registro concurrente, lectura tras reiniciar la API, TTL, expiración y
-fallo de Redis; al terminar elimina sus propios archivos temporales.
-Cliente utilizado: [node-redis, documentación oficial](https://redis.io/docs/latest/develop/clients/nodejs/).
+Set `DATABASE_URL` for PostgreSQL and `REDIS_URL` for Redis. Apply the SQL
+migrations in numerical order through `003_mission_invitations.sql`. The API
+checks for that migration at startup when PostgreSQL is configured. Without
+`DATABASE_URL`, account and mission routes return `503` and the bundled catalog
+remains available. See the [VPS setup guide](deployment/DATABASE-VPS.md) for
+database permissions and Redis configuration. An optional [Redis configuration
+template](deployment/redis-cache.conf) is also available.
 
-## Análisis automático de sitios nuevos
+Custom site registration uses `POST /sites` with an
+`Authorization: Bearer TOKEN` header, a name, and coordinates. Latitude must be
+within −90° to 90°. East-positive longitude is accepted from −180° to 360° and
+normalized to the range [0°, 360°). The API returns `201` for a new site in the
+account and `200` when updating the name for the same coordinates.
 
-Instala una vez las dependencias Python (Python 3.12 o posterior):
+`SITE_CACHE_TTL_SECONDS` accepts an integer from 1 to 2,592,000 and defaults to
+86,400 seconds. A custom site starts in `pending_data` until the first
+successful analysis publishes the scientific data and sets the state to
+`ready`.
+
+## Custom site analysis
+
+Install the Python dependencies once with Python 3.12 or later.
 
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -r python/requirements.txt
 ```
 
-El servidor detecta `.venv/bin/python`; se puede elegir otro con `PYTHON_BIN`.
-Debe disponer de los GeoTIFF LOLA y el DEM regional entregados; los originales
-siguen ignorados por Git. Rutas de configuración:
+The server uses `.venv/bin/python` when available. Set `PYTHON_BIN` to select a
+different interpreter. The original GeoTIFFs and regional DEM are stored outside
+version control. Set the following variables if your data is in a different
+location.
 
-- `LOLA_DEM_DIR`: carpeta con `*_final_adj_5mpp_surf.tif`; por defecto
-  `drive-download-20261114T150317Z-1-001/datos/crudos/lola_sitios_5m`.
-- `LOLA_REGIONAL_DEM`: por defecto
-  `drive-download-20261114T150317Z-1-001/datos/intermedios/dem_regional/ldem_64_sur_stereo_200m.tif`.
-- `REDIS_URL` y `SITE_CACHE_TTL_SECONDS`: como se describió arriba.
+| Variable | Default |
+| --- | --- |
+| `LOLA_DEM_DIR` | `drive-download-20261114T150317Z-1-001/datos/crudos/lola_sitios_5m` |
+| `LOLA_REGIONAL_DEM` | `drive-download-20261114T150317Z-1-001/datos/intermedios/dem_regional/ldem_64_sur_stereo_200m.tif` |
 
-Flujo:
+`LOLA_DEM_DIR` must contain the high-resolution `*_final_adj_5mpp_surf.tif`
+files. Custom site analysis also uses the Redis settings above.
 
-1. Registrar nombre y coordenadas con `POST /sites` y conservar el `site_id`.
-2. Enviar `POST /analyses` con ese ID y fechas UTC. También funciona con
-   `GET /sites/:site_id` y la ruta de exportación.
-3. La primera solicitud espera al procesamiento: Python determina la altura del
-   punto, calcula 360 direcciones de horizonte a 1°, genera PNG y consulta
-   Horizons para Sol y Tierra desde ese punto y la altura pedida (2 o 5 m).
-4. TypeScript evalúa los booleanos estrictos, ventanas y métricas. Redis guarda
-   producto y PNG completos; el registro cambia a `ready` y muestra `coverage`.
-5. Solicitudes con rango contenido y misma altura reutilizan ese producto.
-   Cambiar de altura o ampliar fechas genera uno nuevo. Se conserva el último
-   producto por sitio; cambiar solo `step_hours` no repite el procesamiento.
-
-Ejemplo después de registrar un sitio:
+1. Sign in, register a site with `POST /sites`, and keep the returned `site_id`.
+2. Request an analysis with `POST /analyses`, `GET /sites/:site_id`, or the
+   export endpoint. Include the Bearer token.
+3. On the first request, Python finds the site's ground elevation, builds a
+   horizon mask with 360 samples at 1° intervals, generates a PNG heightmap,
+   and queries Horizons for both bodies at the requested observer height.
+4. TypeScript computes the visibility flags, windows, and metrics. Redis
+   publishes the complete data and PNG together and sets the site status to
+   `ready` with its available `coverage`.
+5. Requests for the same height within the cached date range reuse the
+   generated data. A different height or a range outside the cached coverage
+   triggers generation. Redis keeps the latest product for each site.
+   Changing `step_hours` alone reuses the cached product.
 
 ```bash
 curl -X POST http://127.0.0.1:3000/analyses \
+  -H 'Authorization: Bearer TOKEN' \
   -H 'Content-Type: application/json' \
-  -d '{"site_id":"ID_DEVUELTO_POR_POST_SITES","start_utc":"2026-11-14T00:00:00Z","end_utc":"2026-11-14T03:00:00Z","observer_height_m":2}'
+  -d '{"site_id":"YOUR_SITE_ID","start_utc":"2026-11-14T00:00:00Z","end_utc":"2026-11-14T03:00:00Z","observer_height_m":2}'
 ```
 
-Sin fechas se usa el rango del MVP: 2026-11-01T00:00:00Z a
-2026-12-31T23:00:00Z. Rango máximo: 62 días, hasta 1489 muestras horarias;
-UTC alineado a horas. El paso 1–24 h solo reduce la salida. No hay trabajos
-persistidos ni cola; la solicitud espera hasta 240 segundos. Ajustar el timeout
-del cliente/proxy a este flujo. Las solicitudes iguales en una instancia
-comparten el cálculo. Redis impide procesar el mismo sitio simultáneamente en
-otras instancias mediante un bloqueo de 300 segundos con token de propietario.
-Cada instancia permite calcular un sitio a la vez; otro sitio recibe `429`.
+The default range is `2026-11-01T00:00:00Z` through `2026-12-31T23:00:00Z`.
+A custom analysis can span up to 62 days, or 1,489 hourly samples, with
+hour-aligned UTC endpoints. Generation runs during the request and has a
+240-second timeout. Identical requests on the same instance share the
+calculation. A 300-second Redis lock prevents concurrent generation for one
+site across instances. Each instance processes one site at a time.
 
-Publicación atómica: se guardan estado, producto y PNG únicamente al finalizar.
-Una generación fallida conserva el producto anterior si existe. Un éxito renueva
-el TTL del registro y producto; repetir consultas que ya están en caché no lo
-renueva. El PNG dinámico se sirve en `heightmap_url` con `no-store` para respetar
-la expiración. No hay archivos generados permanentes fuera de Redis.
+Successful generation refreshes the cache TTL. A failed generation preserves
+any previously cached product, and cache hits leave its expiration time in
+place. The dynamic PNG is served at `heightmap_url` with `Cache-Control: no-store`.
 
-Errores adicionales:
-
-| HTTP | Significado |
+| HTTP status | Meaning |
 | --- | --- |
-| 400 | Fechas inválidas, rango mayor de 62 días o parámetros no admitidos |
-| 409 | Otro proceso calcula el sitio o expiró el bloqueo durante el cálculo |
-| 422 | Falta cobertura topográfica suficiente para ese punto |
-| 429 | La instancia está calculando otro sitio; reintentar después |
-| 502 | Fallo de Horizons o respuesta incompatible/incompleta |
-| 503 | Redis, DEM o entorno Python no disponibles |
-| 504 | El procesamiento superó 240 segundos |
+| `400` | Invalid dates, range longer than 62 days, or unsupported parameters |
+| `409` | Another process is generating the site's data or the lock expired during generation |
+| `422` | Insufficient terrain coverage |
+| `429` | The instance is processing another site |
+| `502` | Horizons failed or returned an incompatible or incomplete response |
+| `503` | Redis, the DEM, or the Python environment is unavailable |
+| `504` | Generation exceeded 240 seconds |
 
-### Cobertura y precisión
+### Terrain coverage and scientific limits
 
-La generación utiliza los DEM locales de 5 m disponibles: no cubre cualquier
-coordenada lunar. Exige un punto con al menos 100 m de margen en un tile y datos
-continuos cercanos. Para terreno lejano exige cobertura continua hasta 150 km en
-todas las direcciones. Fuera de esa cobertura devuelve `422` sin inventar
-alturas ni sustituir el horizonte por uno plano. No descarga automáticamente
-nuevos DEM; pueden incorporarse más archivos compatibles a `LOLA_DEM_DIR`.
+Custom site generation requires a point at least 100 m inside a high-resolution
+LOLA tile, continuous nearby data, and continuous terrain out to 150 km in every
+direction. Requests outside that coverage return `422`. Add compatible local
+GeoTIFFs to `LOLA_DEM_DIR` to extend high-resolution coverage.
 
-El observador permanece en las coordenadas solicitadas. El horizonte usa
-geodésicas esféricas y curvatura lunar, paso de 5 m, refinamiento a 1 m en los
-primeros 500 m, y capa regional a 100 m hasta 150 km. Donde hay DEM local se
-prioriza frente al regional. Resolución angular: 1° (360 muestras), no los 0,1°
-de las máscaras originales. No se ha comprobado convergencia más allá de 150 km;
-pueden perderse picos entre direcciones o muestras. La transición entre DEM puede
-tener diferencias de altura. Estas limitaciones figuran en `provenance`.
+The horizon calculation accounts for lunar curvature using spherical geodesics.
+It samples the local DEM every 5 m, refined to 1 m within the first 500 m, and
+uses a 100 m sampling step for the regional layer out to 150 km. The local DEM
+takes precedence where available. The 1° angular resolution can miss narrow
+peaks, and the transition between DEMs can introduce elevation discontinuities.
+Convergence beyond 150 km has yet to be evaluated.
 
-El PNG de 512 × 512 es de 16 bits y cubre un cuadrado centrado en el punto,
-recortado a la superficie disponible, con máximo de 20 km de lado; la extensión
-real, orientación y escala vertical se incluyen en `heightmap`. No se exige que
-todos los sitios nuevos dispongan de 20 km de terreno local.
+The generated 16-bit PNG is 512 × 512 pixels. It covers a square centered on the
+observer, up to 20 km per side where terrain is available. The `heightmap`
+metadata records the actual extent, orientation, and vertical scale.
 
-Horizons se consulta secuencialmente por HTTPS, con timeout y un reintento;
-se comprueban centro lunar, radio, marco MEAN_ME, coordenadas, altura, fechas y
-cantidad de muestras. Para sitios nuevos a 5 m se consultan efemérides a 5 m;
-la aproximación de reutilizar ángulos de 2 m queda limitada a los archivos
-precalculados originales. Se guardan parámetros, firma del proveedor, fecha de
-consulta y hashes SHA-256. La compatibilidad de marcos MOON_ME/DE421 y MEAN_ME
-sigue el criterio de los datos entregados; falta validación científica
-independiente, así como evaluación de incertidumbre específica de cada punto.
+The generator queries Horizons over HTTPS with a timeout and one retry. It
+checks the lunar center and radius, MEAN_ME frame, observer coordinates and
+height, time range, and sample count. For custom sites, Horizons is queried at
+the requested height, including 5 m. The analysis records provider parameters,
+retrieval time, and SHA-256 hashes. Compatibility between the MOON_ME/DE421
+terrain data and the MEAN_ME ephemerides still needs independent validation and
+site-specific uncertainty estimates.
 
-Fuentes: [API NASA/JPL Horizons](https://ssd-api.jpl.nasa.gov/doc/horizons.html)
-y [DEMs LOLA NASA/GSFC](https://pgda.gsfc.nasa.gov/products/78).
+## Project layout and tests
 
-### Verificación
+| Path | Purpose |
+| --- | --- |
+| [src/domain.ts](src/domain.ts) | Visibility calculations and window detection |
+| [src/repository.ts](src/repository.ts) | Precomputed site loading |
+| [src/app.ts](src/app.ts) | HTTP routes and input validation |
+| [scripts/prepare_data.py](scripts/prepare_data.py) | Import and normalization of bundled site data |
+| [data/sites](data/sites) and [public/heightmaps](public/heightmaps) | Bundled datasets and terrain PNGs |
+| [python/analyse_site.py](python/analyse_site.py) | Custom site generation |
+| [python/horizon](python/horizon) | Horizon calculation utilities |
 
 ```bash
 npm run build
+npm test
 npm run test:python
-TEST_REDIS_SERVER_PATH=/ruta/a/redis-server npm test
-TEST_REDIS_SERVER_PATH=/ruta/a/redis-server npm run test:live
+TEST_POSTGRES=1 TEST_REDIS_SERVER_PATH=/path/to/redis-server npm test
+TEST_POSTGRES=1 TEST_REDIS_SERVER_PATH=/path/to/redis-server npm run test:live
 ```
 
-Las pruebas Python usan terreno y respuestas sintéticas identificadas para
-comprobar geometría, cobertura, NoData y rechazo de respuestas incorrectas.
-Las pruebas TypeScript/Redis verifican generación bajo demanda, concurrencia,
-reutilización tras reiniciar la API, cambio de altura, exportación y expiración.
-`test:live` consulta realmente Horizons y los DEM locales para un punto nuevo,
-comprueba alturas de 2 y 5 m, descarga PNG, reutiliza caché y rechaza un punto
-sin cobertura. Su evidencia se escribe en `/tmp/light-link-automatic-smoke.json`;
-los resultados no se versionan ni se sustituyen silenciosamente por mocks.
+The TypeScript tests cover circular interpolation, horizon equality,
+occlusion, short and truncated windows, both observer heights for the seven
+bundled sites, API errors, and exports. Integration tests use isolated
+PostgreSQL and Redis instances to check account access, mission invitations,
+and cache behavior. Set `TEST_POSTGRES=1` with PostgreSQL's `initdb` and
+`pg_ctl` available, and supply the Redis executable via
+`TEST_REDIS_SERVER_PATH` to enable the corresponding tests.
 
-## Despliegue en Vercel
+The Python suite uses synthetic terrain and Horizons responses to test
+geometry, coverage, missing data, and validation. The live smoke test
+uses local DEMs and queries Horizons to check 2 m and 5 m heights, PNG
+downloads, cache reuse, and rejection of sites outside coverage. It writes
+its results to `/tmp/light-link-automatic-smoke.json`.
 
-Configurado para Vercel Container Runtime (beta), manteniendo Node.js y Python
-juntos. La [guía de despliegue](deployment/README.md) explica Redis externo,
-variables y despliegue mediante Git o Vercel CLI. Desde Git, la construcción
-obtiene los DEM desde NASA y verifica sus hashes automáticamente; con CLI
-puede reutilizar el paquete local ya preparado.
+## Deployment
 
-`npm run deploy:prepare` prepara una variante para Hobby con los DEM de las tres
-regiones del MVP (Site01, Site04 y Site11), comprimidos sin pérdida. Los siete
-sitios precalculados siguen disponibles; la cobertura automática nueva queda
-limitada a esas tres huellas. `npm run deploy:prepare:full` conserva los siete
-DEM y requiere capacidad de subida mayor. Los paquetes no se guardan en Git.
+The project uses Vercel Container Runtime (beta) to run Node.js and Python
+together. Git-based deployments download the DEMs from NASA and verify their
+hashes during the build. Vercel CLI deployments can use a prepared local
+package. See the [Vercel deployment guide](deployment/README.md) for
+environment variables, external PostgreSQL and Redis, and deployment steps.
+
+`npm run deploy:prepare` builds a smaller Hobby package with losslessly
+compressed DEMs for Site01, Site04, and Site11. All seven bundled sites remain
+available, while custom site generation is limited to the three included
+regions. `npm run deploy:prepare:full` includes all seven DEMs and needs a
+larger upload allowance. The deployment packages are excluded from Git.
