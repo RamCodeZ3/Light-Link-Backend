@@ -1,6 +1,6 @@
 # Light Link Backend
 
-Backend TypeScript + Fastify para PB-05 de Aram, con preparación de datos en
+Backend TypeScript + Fastify para, con preparación de datos en
 Python. Incluye soporte limitado de PB-06 y conserva el generador recibido de
 PB-03 (Adrian / Aram). La ampliación de sitios nuevos añade análisis automático
 con LOLA local y efemérides NASA/JPL Horizons; no selecciona sitios oficiales
